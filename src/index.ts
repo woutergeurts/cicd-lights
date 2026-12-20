@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 type Light = {
   name: string;
@@ -23,13 +23,14 @@ function loadEnv(): void {
 loadEnv();
 const bridgeIp = process.env.HUE_BRIDGE_IP;
 const username = process.env.HUE_USERNAME;
-if (!bridgeIp || !username) {
-  console.error('Set HUE_BRIDGE_IP and HUE_USERNAME in .env or the environment.');
+if (!bridgeIp) {
+  console.error('Set HUE_BRIDGE_IP in .env or the environment.');
   process.exit(1);
 }
-const baseUrl = `http://${bridgeIp}/api/${username}`;
+const baseUrl = username ? `http://${bridgeIp}/api/${username}` : undefined;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!baseUrl) throw new Error('This command requires HUE_USERNAME. Run "npm start -- register" first.');
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
@@ -43,6 +44,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+async function register(): Promise<void> {
+  console.log('Press the Hue Bridge link button, then complete registration within its pairing window.');
+  const response = await fetch(`http://${bridgeIp}/api`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ devicetype: 'hue-typescript-app#local' }),
+  });
+  if (!response.ok) throw new Error(`Bridge returned HTTP ${response.status}`);
+  const result = (await response.json()) as Array<{ success?: { username?: string }; error?: { description?: string } }>;
+  const registeredUsername = result[0]?.success?.username;
+  if (!registeredUsername) {
+    throw new Error(result[0]?.error?.description ?? 'Bridge did not return an app username. Press the link button and try again.');
+  }
+
+  let contents = '';
+  try {
+    contents = readFileSync('.env', 'utf8');
+  } catch {
+    // Create .env if it does not exist yet.
+  }
+  const lines = contents.split(/\r?\n/).filter((line) => !/^\s*HUE_USERNAME\s*=/.test(line));
+  while (lines.length && lines[lines.length - 1] === '') lines.pop();
+  lines.push(`HUE_USERNAME=${registeredUsername}`);
+  writeFileSync('.env', `${lines.join('\n')}\n`, 'utf8');
+  console.log('App registered. HUE_USERNAME has been saved in .env.');
+}
+
 async function getLights(): Promise<Record<string, Light>> {
   return request<Record<string, Light>>('/lights');
 }
@@ -52,6 +80,7 @@ function usage(): never {
 
 Usage:
   npm start -- list
+  npm start -- register
   npm start -- on <id|name|all>
   npm start -- off <id|name|all>
   npm start -- brightness <id|name|all> <1-254>
@@ -63,6 +92,7 @@ Names can be quoted, for example: npm start -- off "Current Status Light"`);
 async function main(): Promise<void> {
   const [action, target, value] = process.argv.slice(2);
   if (!action || action === 'help' || action === '--help') usage();
+  if (action === 'register') return register();
   const lights = await getLights();
 
   if (action === 'list') {
