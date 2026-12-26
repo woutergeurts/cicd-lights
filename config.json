@@ -1,15 +1,5 @@
 {
   "connect_hue_lamps": false,
-  "status_alert": {
-    "color": "red",
-    "intensity": "blink",
-    "frequency": "fast"
-  },
-  "status_running": {
-    "color": "green",
-    "intensity": "blink",
-    "frequency": "slow"
-  },
   "environments": [
     {
       "environment": "CICD",
@@ -28,19 +18,38 @@
       "lamp_id": 4
     }
   ],
-  "parameters": [
-    {
-      "intensity": "blink",
-      "min": 100,
-      "max": 200
-    },
-    {
-      "frequency": "fast",
-      "period": 0.1
-    },
-    {
-      "frequency": "slow",
-      "period": 0.5
-    }
-  ]
+  "intensity_ranges": {
+    "low": { "min": 100, "max": 100 },
+    "medium": { "min": 100, "max": 150 },
+    "high": { "min": 150, "max": 200 },
+    "blink": { "min": 50, "max": 150 }
+  },
+  "parameters": {
+    "intensity": [
+      "low",
+      "medium",
+      "high",
+      "blink"
+    ],
+    "frequency": [
+      "continuous",
+      "fast",
+      "slow"
+    ]
+  },
+  "status_alert": {
+    "color": "#ff0000",
+    "intensity": "blink",
+    "frequency": "fast"
+  },
+  "status_running": {
+    "color": "#008000",
+    "intensity": "blink",
+    "frequency": "slow"
+  },
+  "status_idle": {
+    "color": "#0011ff",
+    "intensity": "low",
+    "frequency": "continuous"
+  }
 }
