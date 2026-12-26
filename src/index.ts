@@ -47,6 +47,7 @@ const config = loadConfig();
 const bridgeIp = process.env.HUE_BRIDGE_IP;
 const username = process.env.HUE_USERNAME;
 const baseUrl = username ? `http://${bridgeIp}/api/${username}` : undefined;
+let hueSyncError: string | null = null;
 
 function startStatusServer(): void {
   const server = createServer((request, response) => {
@@ -95,6 +96,7 @@ function startStatusServer(): void {
               writeFileSync('status.json', `${JSON.stringify(status, null, 2)}\n`, 'utf8');
             }
           } catch { /* status.json remains optional for config editing */ }
+          void syncHueLamps();
           response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           response.end(JSON.stringify({ saved: true }));
         } catch (error) {
@@ -121,6 +123,7 @@ function startStatusServer(): void {
             status.environment = update.environment;
             status.data_refresh = update.data_refresh;
             writeFileSync('status.json', `${JSON.stringify(status, null, 2)}\n`, 'utf8');
+            void syncHueLamps();
             response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             response.end(JSON.stringify({ saved: true }));
           } catch (error) {
@@ -131,7 +134,8 @@ function startStatusServer(): void {
         return;
       }
       try {
-        const status = JSON.parse(readFileSync('status.json', 'utf8')) as unknown;
+        const status = JSON.parse(readFileSync('status.json', 'utf8')) as Record<string, unknown>;
+        status.hue_error = hueSyncError;
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify(status));
       } catch (error) {
@@ -157,7 +161,7 @@ function startStatusServer(): void {
 let cfg={};let st={};const $=s=>document.querySelector(s);const safe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,.panel').forEach(x=>x.classList.remove('active'));b.classList.add('active');$('#'+b.dataset.tab).classList.add('active');if(b.dataset.tab==='config')renderConfig()});
 async function get(path){const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw new Error('Request failed ('+r.status+')');return r.json()}
-function renderStatus(){const entries=Array.isArray(cfg.environments)?cfg.environments:[];const options=[...new Set(['idle',...Object.keys(cfg).filter(k=>k.startsWith('status_')).map(k=>k.slice(7))])];$('#lamps').innerHTML=entries.map(e=>{const active=String(st.environment||'')===String(e.environment);const state=active?String(st.data_refresh||'idle'):'idle';const spec=state==='idle'?(st.status_idle||cfg.status_idle||{color:'yellow',intensity:'low',frequency:'continuous'}):(cfg['status_'+state]||{color:'yellow',intensity:'low',frequency:'continuous'});const color=String(spec.color||'yellow');const intensity=String(spec.intensity||'low').toLowerCase();const frequency=String(spec.frequency||'continuous').toLowerCase();const cls=intensity==='blink'?'blink':(intensity==='low'?'low':(intensity==='medium'?'medium':'high'));const anim=cls==='blink'?'blink':(frequency==='pulse'?'pulse':'');const period=frequency==='fast'?'0.2s':frequency==='slow'?'1s':'1s';const range=(cfg.intensity_ranges||{})[intensity]||{min:100,max:200};const low=Math.max(.01,Math.min(1,Number(range.min)/254));const high=Math.max(.01,Math.min(1,Number(range.max)/254));const bri=intensity==='low'?low:intensity==='high'?high:(low+high)/2;return '<article class="card"><div class="led '+cls+' '+anim+'" style="--led:'+safe(color)+';--period:'+period+';--bri-low:'+low+';--bri-high:'+high+';background:'+safe(color)+';filter:brightness('+bri+')"></div><div class="lamp-info"><div class="env">'+safe(e.environment)+'</div><div class="meta">Lamp '+safe(e.lamp_id)+'</div><label class="status-pick">Status<select data-environment="'+safe(e.environment)+'">'+options.map(option=>'<option value="'+safe(option)+'" '+(option===state?'selected':'')+'>'+safe(option)+'</option>').join('')+'</select></label></div></article>'}).join('');document.querySelectorAll('.status-pick select').forEach(select=>select.onchange=async()=>{try{const result=await fetch('/api/status',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment:select.dataset.environment,data_refresh:select.value})});const data=await result.json();if(!result.ok)throw new Error(data.error||'Unable to update status');st.environment=select.dataset.environment;st.data_refresh=select.value;$('#status-error').textContent='';renderStatus()}catch(e){$('#status-error').textContent=e.message}})}
+function renderStatus(){const entries=Array.isArray(cfg.environments)?cfg.environments:[];const options=[...new Set(['idle',...Object.keys(cfg).filter(k=>k.startsWith('status_')).map(k=>k.slice(7))])];$('#lamps').innerHTML=entries.map(e=>{const active=String(st.environment||'')===String(e.environment);const state=active?String(st.data_refresh||'idle'):'idle';const spec=state==='idle'?(st.status_idle||cfg.status_idle||{color:'yellow',intensity:'low',frequency:'continuous'}):(cfg['status_'+state]||{color:'yellow',intensity:'low',frequency:'continuous'});const color=String(spec.color||'yellow');const intensity=String(spec.intensity||'low').toLowerCase();const frequency=String(spec.frequency||'continuous').toLowerCase();const cls=intensity==='blink'?'blink':(intensity==='low'?'low':(intensity==='medium'?'medium':'high'));const anim=cls==='blink'?'blink':(frequency==='pulse'?'pulse':'');const period=frequency==='fast'?'2s':frequency==='slow'?'4s':'1s';const range=(cfg.intensity_ranges||{})[intensity]||{min:100,max:200};const low=Math.max(.01,Math.min(1,Number(range.min)/254));const high=Math.max(.01,Math.min(1,Number(range.max)/254));const bri=intensity==='low'?low:intensity==='high'?high:(low+high)/2;return '<article class="card"><div class="led '+cls+' '+anim+'" style="--led:'+safe(color)+';--period:'+period+';--bri-low:'+low+';--bri-high:'+high+';background:'+safe(color)+';filter:brightness('+bri+')"></div><div class="lamp-info"><div class="env">'+safe(e.environment)+'</div><div class="meta">Lamp '+safe(e.lamp_id)+'</div><label class="status-pick">Status<select data-environment="'+safe(e.environment)+'">'+options.map(option=>'<option value="'+safe(option)+'" '+(option===state?'selected':'')+'>'+safe(option)+'</option>').join('')+'</select></label></div></article>'}).join('');document.querySelectorAll('.status-pick select').forEach(select=>select.onchange=async()=>{try{const result=await fetch('/api/status',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment:select.dataset.environment,data_refresh:select.value})});const data=await result.json();if(!result.ok)throw new Error(data.error||'Unable to update status');st.environment=select.dataset.environment;st.data_refresh=select.value;$('#status-error').textContent='';renderStatus()}catch(e){$('#status-error').textContent=e.message}})}
 function field(label,value,key,kind){return '<label>'+label+'<input data-key="'+safe(key)+'" data-kind="'+kind+'" value="'+safe(value??'')+'"></label>'}
 function selectField(label,value,values,key){return '<label>'+label+'<select data-key="'+safe(key)+'">'+values.map(v=>'<option value="'+safe(v)+'" '+(v===value?'selected':'')+'>'+safe(v)+'</option>').join('')+'</select></label>'}
 function trashButton(attrs){return '<button type="button" class="remove trash" '+attrs+' aria-label="Delete value" title="Delete">&#128465;</button>'}
@@ -171,10 +175,14 @@ next.intensity_ranges={};document.querySelectorAll('.dual-row').forEach(row=>{co
 document.querySelectorAll('.env-table tbody tr').forEach((row,i)=>{next.environments[i].environment=row.querySelector('input').value});
 document.querySelectorAll('.status-row').forEach(row=>{const oldKey=row.dataset.status;const nameInput=row.querySelector('input[data-key$=":name"]');const colorInput=row.querySelector('input[type=color]');const intensityInput=row.querySelector('select[data-key$=":intensity"]');const frequencyInput=row.querySelector('select[data-key$=":frequency"]');const name=nameInput.value.trim().replace(/^status_/,'');const newKey='status_'+name;if(!name)throw new Error('Status names cannot be empty.');if(newKey!==oldKey&&next[newKey])throw new Error('Each status name must be unique.');const value={color:colorInput.value,intensity:valueMaps.intensity.get(intensityInput.value)||intensityInput.value,frequency:valueMaps.frequency.get(frequencyInput.value)||frequencyInput.value};delete next[oldKey];next[newKey]=value});return next}
 $('#save').onclick=async()=>{try{cfg=collect();const r=await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});const result=await r.json();if(!r.ok)throw new Error(result.error||'Unable to save');$('#config-error').textContent='';$('#saved').textContent='Saved';setTimeout(()=>$('#saved').textContent='',2500);renderStatus()}catch(e){$('#config-error').textContent=e.message}};
-async function refresh(){try{[cfg,st]=await Promise.all([get('/api/config'),get('/api/status')]);renderStatus();$('#status-error').textContent=''}catch(e){$('#status-error').textContent=e.message}}refresh();setInterval(async()=>{try{st=await get('/api/status');renderStatus()}catch(e){$('#status-error').textContent=e.message}},2500);
+async function refresh(){try{[cfg,st]=await Promise.all([get('/api/config'),get('/api/status')]);renderStatus();$('#status-error').textContent=st.hue_error?'Hue connection: '+st.hue_error:''}catch(e){$('#status-error').textContent=e.message}}refresh();setInterval(async()=>{try{st=await get('/api/status');renderStatus();$('#status-error').textContent=st.hue_error?'Hue connection: '+st.hue_error:''}catch(e){$('#status-error').textContent=e.message}},2500);
 </script></body></html>`);
   });
-  server.listen(3000, '127.0.0.1', () => console.log('Status page available at http://localhost:3000'));
+  server.listen(3000, '127.0.0.1', () => {
+    console.log('Status page available at http://localhost:3000');
+    void syncHueLamps();
+    setInterval(() => { void syncHueLamps(); }, 100);
+  });
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -190,6 +198,83 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     : [];
   if (errors.length) throw new Error(JSON.stringify(errors));
   return data as T;
+}
+
+const lastHueState = new Map<string, string>();
+const lastHueAttempt = new Map<string, number>();
+let hueSyncing = false;
+
+function colorToXy(value: unknown): [number, number] {
+  const named: Record<string, string> = { red: '#ff0000', green: '#008000', blue: '#0000ff', yellow: '#ffff00', orange: '#ffa500', purple: '#800080', cyan: '#00ffff', white: '#ffffff' };
+  let hex = String(value || 'yellow').toLowerCase();
+  if (named[hex]) hex = named[hex];
+  if (/^#[0-9a-f]{3}$/.test(hex)) hex = `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
+  if (!/^#[0-9a-f]{6}$/.test(hex)) throw new Error(`Unsupported Hue color: ${String(value)}`);
+  const channel = (offset: number): number => {
+    const raw = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return raw <= 0.04045 ? raw / 12.92 : ((raw + 0.055) / 1.055) ** 2.4;
+  };
+  const r = channel(1), g = channel(3), b = channel(5);
+  const x = r * 0.664511 + g * 0.154324 + b * 0.162028;
+  const y = r * 0.283881 + g * 0.668433 + b * 0.047685;
+  const z = r * 0.000088 + g * 0.072310 + b * 0.986039;
+  const sum = x + y + z;
+  return sum === 0 ? [0.3127, 0.329] : [Number((x / sum).toFixed(4)), Number((y / sum).toFixed(4))];
+}
+
+async function syncHueLamps(): Promise<void> {
+  if (hueSyncing) return;
+  hueSyncing = true;
+  try {
+    const appConfig = loadConfig();
+    if (appConfig.connect_hue_lamps !== true) {
+      lastHueState.clear();
+      lastHueAttempt.clear();
+      hueSyncError = null;
+      return;
+    }
+    if (!bridgeIp) throw new Error('Set HUE_BRIDGE_IP in .env or the environment.');
+    if (!username || !baseUrl) throw new Error('Register the app with the Hue Bridge and set HUE_USERNAME in .env.');
+    const status = JSON.parse(readFileSync('status.json', 'utf8')) as Record<string, unknown>;
+    const environments = appConfig.environments as Array<{ environment: string; lamp_id: number | string }>;
+    const ranges = (appConfig.intensity_ranges || {}) as Record<string, { min: number; max: number }>;
+    let firstError: string | null = null;
+    for (const environment of environments) {
+      const active = String(status.environment || '') === String(environment.environment);
+      const statusName = active ? String(status.data_refresh || 'idle') : 'idle';
+      const statusConfig = (statusName === 'idle' ? status.status_idle : appConfig[`status_${statusName}`]) as Record<string, unknown> | undefined;
+      const spec = statusConfig || (status.status_idle as Record<string, unknown> | undefined) || (appConfig.status_idle as Record<string, unknown> | undefined) || { color: 'yellow', intensity: 'low', frequency: 'continuous' };
+      const intensity = String(spec.intensity || 'low').toLowerCase();
+      const frequency = String(spec.frequency || 'continuous').toLowerCase();
+      const range = ranges[intensity] || { min: 100, max: 200 };
+      const low = Math.max(1, Math.min(254, Math.round(Number(range.min))));
+      const high = Math.max(low, Math.min(254, Math.round(Number(range.max))));
+      const periodSeconds = frequency === 'fast' ? 1 : frequency === 'slow' ? 2 : frequency === 'pulse' ? 1 : 0;
+      const blinking = intensity === 'blink' && periodSeconds > 0;
+      const phase = blinking ? Math.floor(Date.now() / (periodSeconds * 500)) % 2 : 0;
+      const brightness = blinking ? (phase ? high : low) : intensity === 'low' ? low : intensity === 'high' ? high : Math.round((low + high) / 2);
+      const [x, y] = colorToXy(spec.color);
+      const payload = { on: true, bri: brightness, xy: [x, y], transitiontime: 0 };
+      const id = String(environment.lamp_id);
+      const stateKey = JSON.stringify(payload);
+      const attempted = lastHueAttempt.get(id) || 0;
+      const previousState = lastHueState.get(id);
+      if ((previousState === stateKey && Date.now() - attempted < 30000) || (previousState?.startsWith('failed:') && Date.now() - attempted < 2000)) continue;
+      lastHueAttempt.set(id, Date.now());
+      try {
+        await request(`/lights/${encodeURIComponent(id)}/state`, { method: 'PUT', body: JSON.stringify(payload) });
+        lastHueState.set(id, stateKey);
+      } catch (error) {
+        lastHueState.set(id, `failed:${stateKey}`);
+        firstError ||= `Lamp ${id}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    hueSyncError = firstError;
+  } catch (error) {
+    hueSyncError = error instanceof Error ? error.message : String(error);
+  } finally {
+    hueSyncing = false;
+  }
 }
 
 async function register(): Promise<void> {
