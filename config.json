@@ -1,0 +1,46 @@
+{
+  "connect_hue_lamps": false,
+  "status_alert": {
+    "color": "red",
+    "intensity": "blink",
+    "frequency": "fast"
+  },
+  "status_running": {
+    "color": "green",
+    "intensity": "blink",
+    "frequency": "slow"
+  },
+  "environments": [
+    {
+      "environment": "CICD",
+      "lamp_id": 1
+    },
+    {
+      "environment": "TC",
+      "lamp_id": 2
+    },
+    {
+      "environment": "ACC",
+      "lamp_id": 3
+    },
+    {
+      "environment": "PRD",
+      "lamp_id": 4
+    }
+  ],
+  "parameters": [
+    {
+      "intensity": "blink",
+      "min": 100,
+      "max": 200
+    },
+    {
+      "frequency": "fast",
+      "period": 0.1
+    },
+    {
+      "frequency": "slow",
+      "period": 0.5
+    }
+  ]
+}

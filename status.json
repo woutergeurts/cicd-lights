@@ -1,0 +1,9 @@
+{
+  "environment": "TC",
+  "data_refresh": "running",
+  "status_idle": {
+    "color": "yellow",
+    "intensity": "low",
+    "frequency": "continuous"
+  }
+}

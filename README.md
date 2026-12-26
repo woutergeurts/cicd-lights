@@ -23,7 +23,20 @@ The bridge returns an error if its link button was not pressed recently. Press i
 
 ## Commands
 
+Run the process without arguments to start the status page at [http://localhost:3000](http://localhost:3000). It reads `status.json` when the page loads and refreshes the displayed values every five seconds. The initial status is `environment: TC` and `data_refresh: running`.
+
+Hue lamp access is disabled by default in `config.json`:
+
+```json
+{
+  "connect_hue_lamps": false
+}
+```
+
+With this setting, starting the status page does not contact the Hue Bridge, and Hue commands are disabled. Set `connect_hue_lamps` to `true` to enable the Hue CLI commands below.
+
 ```sh
+npm start
 npm start -- list
 npm start -- on all
 npm start -- off "Current Status Light"
