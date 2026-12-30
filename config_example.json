@@ -1,5 +1,6 @@
 {
   "connect_hue_lamps": false,
+  "log_level": "normal",
   "environments": [
     {
       "environment": "CICD",

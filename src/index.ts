@@ -22,7 +22,7 @@ function loadEnv(): void {
 }
 
 loadEnv();
-type AppConfig = Record<string, unknown> & { connect_hue_lamps?: boolean };
+type AppConfig = Record<string, unknown> & { connect_hue_lamps?: boolean; log_level?: 'normal' | 'debug' };
 
 function loadConfig(): AppConfig {
   try {
@@ -34,6 +34,8 @@ function loadConfig(): AppConfig {
     if (connect !== undefined && typeof connect !== 'boolean') {
       throw new Error('config.json connect_hue_lamps must be true or false.');
     }
+    const logLevel = (config as Record<string, unknown>).log_level;
+    if (logLevel !== undefined && logLevel !== 'normal' && logLevel !== 'debug') throw new Error('config.json log_level must be normal or debug.');
     return config as AppConfig;
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
@@ -48,6 +50,19 @@ const bridgeIp = process.env.HUE_BRIDGE_IP;
 const username = process.env.HUE_USERNAME;
 const baseUrl = username ? `http://${bridgeIp}/api/${username}` : undefined;
 let hueSyncError: string | null = null;
+
+function logHue(message: string, details?: unknown): void {
+  if (loadConfig().log_level !== 'debug') return;
+  console.log(`[hue] ${message}${details === undefined ? '' : ` ${typeof details === 'string' ? details : JSON.stringify(details)}`}`);
+}
+
+function safeBridgeUrl(value: string): string {
+  return value.replace(/\/api\/[^/]+(?=\/|$)/, '/api/[redacted]');
+}
+
+function safeResponseText(value: string): string {
+  return value.replace(/("username"\s*:\s*")[^"]+("?)/g, '$1[redacted]$2');
+}
 
 function defaultStatus(appConfig: Record<string, unknown>): Record<string, unknown> {
   const environments = Array.isArray(appConfig.environments) ? appConfig.environments as Array<{ environment?: unknown }> : [];
@@ -133,6 +148,7 @@ function startStatusServer(): void {
           for (const [key, value] of Object.entries(next)) {
             if (key.startsWith('status_') && (typeof value !== 'object' || value === null || Array.isArray(value))) throw new Error(`Invalid status: ${key}`);
           }
+          if (next.log_level !== undefined && next.log_level !== 'normal' && next.log_level !== 'debug') throw new Error('Log level must be normal or debug.');
           writeFileSync('config.json', `${JSON.stringify(next, null, 2)}\n`, 'utf8');
           try {
             const status = readStatus(next);
@@ -211,10 +227,10 @@ function renderStatus(){const entries=Array.isArray(cfg.environments)?cfg.enviro
 function field(label,value,key,kind){return '<label>'+label+'<input data-key="'+safe(key)+'" data-kind="'+kind+'" value="'+safe(value??'')+'"></label>'}
 function selectField(label,value,values,key){return '<label>'+label+'<select data-key="'+safe(key)+'">'+values.map(v=>'<option value="'+safe(v)+'" '+(v===value?'selected':'')+'>'+safe(v)+'</option>').join('')+'</select></label>'}
 function trashButton(attrs){return '<button type="button" class="remove trash" '+attrs+' aria-label="Delete value" title="Delete">&#128465;</button>'}
-function renderConfig(){const envs=cfg.environments||[];let html='<div class="box"><h2>Hue connection</h2><label><span>Connect to Hue lamps</span><select id="connect"><option value="false">Disabled</option><option value="true">Enabled</option></select></label></div><div class="box"><h2>Environments</h2><table class="env-table"><thead><tr><th>Lamp ID</th><th>Environment</th></tr></thead><tbody>';for(let i=0;i<4;i++){const e=envs[i]||{lamp_id:i+1,environment:''};html+='<tr><td>'+safe(i+1)+'</td><td><input data-key="env:'+i+':environment" value="'+safe(e.environment)+'" aria-label="Environment for lamp '+(i+1)+'"></td></tr>'}html+='</tbody></table></div><div class="box"><div class="toolbar"><h2>Statuses</h2><button class="action" id="add-status">Add status</button></div><div id="statuses">';Object.keys(cfg).filter(k=>k.startsWith('status_')).forEach(k=>{const s=cfg[k]||{};const colors={red:'#ff0000',green:'#008000',yellow:'#ffff00'};const color=colors[String(s.color).toLowerCase()]||s.color||'#ffff00';html+='<div class="row status-row" data-status="'+safe(k)+'">'+field('Name',k.slice(7),'status:'+k+':name','string')+'<label>Color<input type="color" data-key="status:'+safe(k)+':color" value="'+safe(color)+'"></label>'+selectField('Intensity',s.intensity||'',cfg.parameters.intensity,'status:'+k+':intensity')+selectField('Frequency',s.frequency||'',cfg.parameters.frequency,'status:'+k+':frequency')+trashButton('data-remove-status="'+safe(k)+'"')+'</div>'});html+='</div></div><div class="box"><h2>Parameters</h2><div id="params"><section class="parameter"><h3>Intensity ranges</h3><div class="hint">Hue brightness scale: 1 to 254</div>';(cfg.parameters.intensity||[]).forEach(name=>{const range=(cfg.intensity_ranges||{})[name]||{min:100,max:200};html+='<div class="dual-row" data-intensity="'+safe(name)+'"><strong>'+safe(name)+'</strong><div><div class="range-ends"><span>1</span><span>254</span></div><div class="dual-control"><div class="track"></div><input class="low-handle" type="range" min="1" max="254" value="'+safe(range.min)+'" aria-label="'+safe(name)+' low intensity"><input class="high-handle" type="range" min="1" max="254" value="'+safe(range.max)+'" aria-label="'+safe(name)+' high intensity"></div><div class="range-values"><span>Low: <output class="low-value">'+safe(range.min)+'</output></span><span>High: <output class="high-value">'+safe(range.max)+'</output></span></div></div></div>'});html+='</section>';['intensity','frequency'].forEach(name=>{html+='<section class="parameter"><div class="toolbar"><h3>'+safe(name)+'</h3><button class="action" data-add-value="'+name+'">Add value</button></div><div class="values">'+(cfg.parameters[name]||[]).map((v,i)=>'<div class="value-row"><input data-value-param="'+name+'" data-value-index="'+i+'" value="'+safe(v)+'" aria-label="'+name+' value">'+trashButton('data-remove-value="'+name+'" data-index="'+i+'"')+'</div>').join('')+'</div></section>'});html+='</div></div>';$('#editor').innerHTML=html;$('#connect').value=String(!!cfg.connect_hue_lamps);document.querySelectorAll('.dual-row').forEach(row=>{const low=row.querySelector('.low-handle'),high=row.querySelector('.high-handle'),track=row.querySelector('.track');const update=()=>{if(Number(low.value)>Number(high.value)){if(document.activeElement===low)high.value=low.value;else low.value=high.value}const lo=Number(low.value),hi=Number(high.value);row.querySelector('.low-value').value=lo;row.querySelector('.high-value').value=hi;track.style.setProperty('--low-pct',((lo-1)/253*100)+'%');track.style.setProperty('--high-pct',((hi-1)/253*100)+'%');row.classList.toggle('equal',lo===hi);low.style.zIndex=lo===hi?'2':'3';high.style.zIndex=lo===hi?'4':'2'};low.oninput=update;high.oninput=update;update()});
+function renderConfig(){const envs=cfg.environments||[];let html='<div class="box"><h2>Hue connection</h2><label><span>Connect to Hue lamps</span><select id="connect"><option value="false">Disabled</option><option value="true">Enabled</option></select></label><label style="margin-top:12px"><span>Log level</span><select id="log-level"><option value="normal">Normal</option><option value="debug">Debug (log all Hue requests and responses)</option></select></label></div><div class="box"><h2>Environments</h2><table class="env-table"><thead><tr><th>Lamp ID</th><th>Environment</th></tr></thead><tbody>';for(let i=0;i<4;i++){const e=envs[i]||{lamp_id:i+1,environment:''};html+='<tr><td>'+safe(i+1)+'</td><td><input data-key="env:'+i+':environment" value="'+safe(e.environment)+'" aria-label="Environment for lamp '+(i+1)+'"></td></tr>'}html+='</tbody></table></div><div class="box"><div class="toolbar"><h2>Statuses</h2><button class="action" id="add-status">Add status</button></div><div id="statuses">';Object.keys(cfg).filter(k=>k.startsWith('status_')).forEach(k=>{const s=cfg[k]||{};const colors={red:'#ff0000',green:'#008000',yellow:'#ffff00'};const color=colors[String(s.color).toLowerCase()]||s.color||'#ffff00';html+='<div class="row status-row" data-status="'+safe(k)+'">'+field('Name',k.slice(7),'status:'+k+':name','string')+'<label>Color<input type="color" data-key="status:'+safe(k)+':color" value="'+safe(color)+'"></label>'+selectField('Intensity',s.intensity||'',cfg.parameters.intensity,'status:'+k+':intensity')+selectField('Frequency',s.frequency||'',cfg.parameters.frequency,'status:'+k+':frequency')+trashButton('data-remove-status="'+safe(k)+'"')+'</div>'});html+='</div></div><div class="box"><h2>Parameters</h2><div id="params"><section class="parameter"><h3>Intensity ranges</h3><div class="hint">Hue brightness scale: 1 to 254</div>';(cfg.parameters.intensity||[]).forEach(name=>{const range=(cfg.intensity_ranges||{})[name]||{min:100,max:200};html+='<div class="dual-row" data-intensity="'+safe(name)+'"><strong>'+safe(name)+'</strong><div><div class="range-ends"><span>1</span><span>254</span></div><div class="dual-control"><div class="track"></div><input class="low-handle" type="range" min="1" max="254" value="'+safe(range.min)+'" aria-label="'+safe(name)+' low intensity"><input class="high-handle" type="range" min="1" max="254" value="'+safe(range.max)+'" aria-label="'+safe(name)+' high intensity"></div><div class="range-values"><span>Low: <output class="low-value">'+safe(range.min)+'</output></span><span>High: <output class="high-value">'+safe(range.max)+'</output></span></div></div></div>'});html+='</section>';['intensity','frequency'].forEach(name=>{html+='<section class="parameter"><div class="toolbar"><h3>'+safe(name)+'</h3><button class="action" data-add-value="'+name+'">Add value</button></div><div class="values">'+(cfg.parameters[name]||[]).map((v,i)=>'<div class="value-row"><input data-value-param="'+name+'" data-value-index="'+i+'" value="'+safe(v)+'" aria-label="'+name+' value">'+trashButton('data-remove-value="'+name+'" data-index="'+i+'"')+'</div>').join('')+'</div></section>'});html+='</div></div>';$('#editor').innerHTML=html;$('#connect').value=String(!!cfg.connect_hue_lamps);$('#log-level').value=cfg.log_level||'normal';document.querySelectorAll('.dual-row').forEach(row=>{const low=row.querySelector('.low-handle'),high=row.querySelector('.high-handle'),track=row.querySelector('.track');const update=()=>{if(Number(low.value)>Number(high.value)){if(document.activeElement===low)high.value=low.value;else low.value=high.value}const lo=Number(low.value),hi=Number(high.value);row.querySelector('.low-value').value=lo;row.querySelector('.high-value').value=hi;track.style.setProperty('--low-pct',((lo-1)/253*100)+'%');track.style.setProperty('--high-pct',((hi-1)/253*100)+'%');row.classList.toggle('equal',lo===hi);low.style.zIndex=lo===hi?'2':'3';high.style.zIndex=lo===hi?'4':'2'};low.oninput=update;high.oninput=update;update()});
 $('#add-status').onclick=()=>{let n='new_status',i=2;while(cfg['status_'+n])n='new_status_'+i++;cfg['status_'+n]={color:'#ffff00',intensity:cfg.parameters.intensity[0]||'',frequency:cfg.parameters.frequency[0]||''};renderConfig()};document.querySelectorAll('[data-remove-status]').forEach(b=>b.onclick=()=>{delete cfg[b.dataset.removeStatus];renderConfig()});document.querySelectorAll('[data-add-value]').forEach(b=>b.onclick=()=>{const p=b.dataset.addValue;let value='new_value',i=2;while(cfg.parameters[p].includes(value))value='new_value_'+i++;cfg.parameters[p].push(value);if(p==='intensity'){cfg.intensity_ranges=cfg.intensity_ranges||{};cfg.intensity_ranges[value]={min:100,max:200}}renderConfig()});document.querySelectorAll('[data-remove-value]').forEach(b=>b.onclick=()=>{const p=b.dataset.removeValue,i=Number(b.dataset.index);if(cfg.parameters[p].length<=1)return;const removed=cfg.parameters[p].splice(i,1)[0],fallback=cfg.parameters[p][0];Object.keys(cfg).filter(k=>k.startsWith('status_')).forEach(k=>{if(cfg[k][p]===removed)cfg[k][p]=fallback});if(p==='intensity'){delete cfg.intensity_ranges[removed];if(st.status_idle?.intensity===removed)st.status_idle.intensity=fallback}renderConfig()})}
 function collect(){
-const next=JSON.parse(JSON.stringify(cfg));next.connect_hue_lamps=$('#connect').value==='true';
+const next=JSON.parse(JSON.stringify(cfg));next.connect_hue_lamps=$('#connect').value==='true';next.log_level=$('#log-level').value;
 const valueMaps={};
 ['intensity','frequency'].forEach(parameter=>{const oldValues=cfg.parameters[parameter];const inputs=[...document.querySelectorAll('[data-value-param="'+parameter+'"]')];const newValues=inputs.map(input=>input.value.trim());valueMaps[parameter]=new Map(oldValues.map((value,index)=>[value,newValues[index]]));next.parameters[parameter]=newValues});
 next.intensity_ranges={};document.querySelectorAll('.dual-row').forEach(row=>{const oldName=row.dataset.intensity;const newName=valueMaps.intensity.get(oldName)||oldName;next.intensity_ranges[newName]={min:Number(row.querySelector('.low-handle').value),max:Number(row.querySelector('.high-handle').value)}});
@@ -233,12 +249,16 @@ async function refresh(){try{[cfg,st]=await Promise.all([get('/api/config'),get(
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!baseUrl) throw new Error('This command requires HUE_USERNAME. Run "npm start -- register" first.');
-  const response = await fetch(`${baseUrl}${path}`, {
+  const url = `${baseUrl}${path}`;
+  logHue(`request ${init?.method || 'GET'} ${safeBridgeUrl(url)}`, init?.body);
+  const response = await fetch(url, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
+  const responseText = await response.text();
+  logHue(`response ${response.status}`, safeResponseText(responseText));
   if (!response.ok) throw new Error(`Bridge returned HTTP ${response.status}`);
-  const data = (await response.json()) as unknown;
+  const data = JSON.parse(responseText) as unknown;
   const errors = Array.isArray(data)
     ? data.filter((item) => typeof item === 'object' && item !== null && 'error' in item)
     : [];
@@ -324,13 +344,18 @@ async function syncHueLamps(): Promise<void> {
 
 async function register(): Promise<void> {
   console.log('Press the Hue Bridge link button, then complete registration within its pairing window.');
-  const response = await fetch(`http://${bridgeIp}/api`, {
+  const registerUrl = `http://${bridgeIp}/api`;
+  const registerBody = JSON.stringify({ devicetype: 'hue-typescript-app#local' });
+  logHue('request POST ' + safeBridgeUrl(registerUrl), registerBody);
+  const response = await fetch(registerUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ devicetype: 'hue-typescript-app#local' }),
+    body: registerBody,
   });
+  const responseText = await response.text();
+  logHue(`response ${response.status}`, safeResponseText(responseText));
   if (!response.ok) throw new Error(`Bridge returned HTTP ${response.status}`);
-  const result = (await response.json()) as Array<{ success?: { username?: string }; error?: { description?: string } }>;
+  const result = JSON.parse(responseText) as Array<{ success?: { username?: string }; error?: { description?: string } }>;
   const registeredUsername = result[0]?.success?.username;
   if (!registeredUsername) {
     throw new Error(result[0]?.error?.description ?? 'Bridge did not return an app username. Press the link button and try again.');
