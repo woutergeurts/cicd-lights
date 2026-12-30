@@ -1,46 +1,76 @@
-# Hue bridge CLI
+# Hue environment lights
 
-A small TypeScript command line app for the four lights on the Hue Bridge at `10.69.69.186`.
+A TypeScript app that shows the status of four environments and can mirror those statuses to Hue lamps.
 
 ## Setup
 
-The bridge address and registered API username are in the local `.env` file. `.env` is ignored by Git because the username grants control of the lights. Install the development tools with `npm install`.
+Install dependencies:
 
-## Register the app with a bridge
-
-To register this app with a Hue Bridge, the computer running the commands must be on the same network as the bridge:
-
-1. Set `HUE_BRIDGE_IP` in `.env` (or provide it as an environment variable).
-2. Run:
-
-   ```sh
-   npm start -- register
-   ```
-
-3. When prompted, press the bridge's physical link button. The command saves the returned app username as `HUE_USERNAME` in `.env`.
-
-The bridge returns an error if its link button was not pressed recently. Press it again and rerun the command. Keep the username private; it authorizes control of the bridge's lights.
-
-## Commands
-
-Run the process without arguments to start the status page at [http://localhost:3000](http://localhost:3000). It reads `status.json` when the page loads and refreshes the displayed values every five seconds. The initial status is `environment: TC` and `data_refresh: running`.
-
-Hue lamp access is disabled by default in `config.json`:
-
-```json
-{
-  "connect_hue_lamps": false
-}
+```sh
+npm install
 ```
 
-With this setting, starting the status page does not contact the Hue Bridge, and Hue commands are disabled. Set `connect_hue_lamps` to `true` to enable the Hue CLI commands below.
+The app reads `config.json` and `status.json` from the project directory. Keep Hue credentials in `.env`, which is ignored by Git:
+
+```dotenv
+HUE_BRIDGE_IP=your-bridge-ip
+HUE_USERNAME=your-registered-username
+```
+
+## Start the status page
+
+Run without arguments and open [http://localhost:3000](http://localhost:3000):
 
 ```sh
 npm start
+```
+
+The Status tab shows one card for every environment in `config.json`. Each card has its own status selector. Changing a selector updates that environment in `status.json`; edits made to the file are picked up by the page on its regular refresh.
+
+`status.json` stores all lamp statuses together:
+
+```json
+{
+  "status_lights": [
+    { "environment": "CICD", "status": "idle" },
+    { "environment": "TC", "status": "running" },
+    { "environment": "ACC", "status": "idle" },
+    { "environment": "PRD", "status": "alert" }
+  ]
+}
+```
+
+The environment names must match `config.json`. Available statuses come from the `status_*` entries in that config, plus `idle`. If `status.json` is missing or cannot be read as valid JSON, the app repairs it with every configured environment set to `idle` (or restores the last valid status held by the running app).
+
+## Configure statuses and lamps
+
+The Config tab edits `config.json`. It controls the four environment names and lamp IDs, Hue connection, intensity ranges, intensity and frequency choices, and each named status's color, intensity, and frequency. Lamp IDs are fixed to 1 through 4.
+
+Hue communication is disabled when `connect_hue_lamps` is `false`. With it enabled, the app periodically applies each environment's selected status to its corresponding lamp. Other environments stay independent, so each lamp can display a different status.
+
+## Hue Bridge registration and CLI
+
+The computer must be on the same network as the bridge. Set `HUE_BRIDGE_IP`, press the bridge's link button, and register:
+
+```sh
+npm start -- register
+```
+
+The returned username is saved as `HUE_USERNAME` in `.env`. Keep it private. Hue CLI commands require `connect_hue_lamps` to be `true` in `config.json`:
+
+```sh
 npm start -- list
 npm start -- on all
 npm start -- off "Current Status Light"
 npm start -- brightness "Dataroom Status Light" 120
 ```
 
-You can select a light by its numeric ID (`1` to `4`), its exact name, or `all`. Brightness uses Hue's 1–254 scale. The bridge and computer running the app need to be on the same network.
+Select a light by its numeric ID, exact name, or `all`. Brightness is an integer from 1 to 254.
+
+## Development
+
+Check TypeScript types with:
+
+```sh
+npm run typecheck
+```

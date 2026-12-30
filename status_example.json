@@ -1,9 +1,8 @@
 {
-  "environment": "TC",
-  "data_refresh": "running",
-  "status_idle": {
-    "color": "yellow",
-    "intensity": "low",
-    "frequency": "continuous"
-  }
+  "status_lights": [
+    { "environment": "CICD", "status": "idle" },
+    { "environment": "TC", "status": "running" },
+    { "environment": "ACC", "status": "idle" },
+    { "environment": "PRD", "status": "idle" }
+  ]
 }

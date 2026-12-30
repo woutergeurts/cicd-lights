@@ -49,6 +49,53 @@ const username = process.env.HUE_USERNAME;
 const baseUrl = username ? `http://${bridgeIp}/api/${username}` : undefined;
 let hueSyncError: string | null = null;
 
+function defaultStatus(appConfig: Record<string, unknown>): Record<string, unknown> {
+  const environments = Array.isArray(appConfig.environments) ? appConfig.environments as Array<{ environment?: unknown }> : [];
+  return { status_lights: environments.map((entry) => ({ environment: String(entry.environment ?? ''), status: 'idle' })) };
+}
+
+let lastKnownStatus: Record<string, unknown> | null = null;
+function statusMap(status: Record<string, unknown>): Record<string, unknown> {
+  const lights = Array.isArray(status.status_lights) ? status.status_lights as Array<{ environment?: unknown; status?: unknown }> : [];
+  return Object.fromEntries(lights.map((light) => [String(light.environment ?? ''), light.status]));
+}
+function writeStatus(status: Record<string, unknown>): void {
+  writeFileSync('status.json', `${JSON.stringify(status, null, 2)}\n`, 'utf8');
+  lastKnownStatus = status;
+}
+function readStatus(appConfig: Record<string, unknown>): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(readFileSync('status.json', 'utf8')) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('status.json must contain an object.');
+    const environments = Array.isArray(appConfig.environments) ? appConfig.environments as Array<{ environment?: unknown }> : [];
+    const statuses = Object.keys(appConfig).filter((key) => key.startsWith('status_')).map((key) => key.slice(7));
+    const source = parsed as Record<string, unknown>;
+    const sourceMap = Array.isArray(source.status_lights) ? statusMap(source) : (source.environment ? { [String(source.environment)]: source.data_refresh } : {});
+    const statusLights = environments.map((entry) => {
+      const name = String(entry.environment ?? '');
+      const value = sourceMap[name] ?? 'idle';
+      if (value !== 'idle' && !statuses.includes(String(value))) throw new Error(`Invalid status for ${name}.`);
+      return { environment: name, status: value };
+    });
+    const status = { status_lights: statusLights };
+    if (JSON.stringify(status) !== JSON.stringify(source)) writeFileSync('status.json', `${JSON.stringify(status, null, 2)}\n`, 'utf8');
+    lastKnownStatus = status;
+    return status;
+  } catch (error) {
+    const environments = Array.isArray(appConfig.environments) ? appConfig.environments as Array<{ environment?: unknown }> : [];
+    const validStatuses = Object.keys(appConfig).filter((key) => key.startsWith('status_')).map((key) => key.slice(7));
+    const cachedMap = lastKnownStatus ? statusMap(lastKnownStatus) : {};
+    const cachedIsValid = lastKnownStatus && environments.every((entry) => {
+      const value = cachedMap[String(entry.environment ?? '')];
+      return value === 'idle' || validStatuses.includes(String(value));
+    });
+    const status = cachedIsValid ? { ...lastKnownStatus } : defaultStatus(appConfig);
+    writeFileSync('status.json', `${JSON.stringify(status, null, 2)}\n`, 'utf8');
+    lastKnownStatus = status;
+    return status;
+  }
+}
+
 function startStatusServer(): void {
   const server = createServer((request, response) => {
     if (request.url === '/api/config' && request.method === 'GET') {
@@ -88,7 +135,7 @@ function startStatusServer(): void {
           }
           writeFileSync('config.json', `${JSON.stringify(next, null, 2)}\n`, 'utf8');
           try {
-            const status = JSON.parse(readFileSync('status.json', 'utf8')) as Record<string, unknown>;
+            const status = readStatus(next);
             const idle = status.status_idle as Record<string, unknown> | undefined;
             if (idle) {
               if (!(parameterValues.intensity as string[]).includes(String(idle.intensity))) idle.intensity = (parameterValues.intensity as string[])[0];
@@ -119,10 +166,9 @@ function startStatusServer(): void {
             const validStatuses = Object.keys(appConfig).filter((key) => key.startsWith('status_')).map((key) => key.slice(7));
             if (!environments.some((entry) => entry.environment === update.environment)) throw new Error('Choose one of the configured environments.');
             if (update.data_refresh !== 'idle' && !validStatuses.includes(String(update.data_refresh))) throw new Error('Choose one of the configured statuses.');
-            const status = JSON.parse(readFileSync('status.json', 'utf8')) as Record<string, unknown>;
-            status.environment = update.environment;
-            status.data_refresh = update.data_refresh;
-            writeFileSync('status.json', `${JSON.stringify(status, null, 2)}\n`, 'utf8');
+            const status = readStatus(appConfig);
+            const lights = (status.status_lights as Array<{ environment: string; status: unknown }>).map((light) => light.environment === update.environment ? { ...light, status: update.data_refresh } : light);
+            writeStatus({ status_lights: lights });
             void syncHueLamps();
             response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             response.end(JSON.stringify({ saved: true }));
@@ -134,7 +180,7 @@ function startStatusServer(): void {
         return;
       }
       try {
-        const status = JSON.parse(readFileSync('status.json', 'utf8')) as Record<string, unknown>;
+        const status = readStatus(loadConfig());
         status.hue_error = hueSyncError;
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify(status));
@@ -161,7 +207,7 @@ function startStatusServer(): void {
 let cfg={};let st={};const $=s=>document.querySelector(s);const safe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,.panel').forEach(x=>x.classList.remove('active'));b.classList.add('active');$('#'+b.dataset.tab).classList.add('active');if(b.dataset.tab==='config')renderConfig()});
 async function get(path){const r=await fetch(path,{cache:'no-store'});if(!r.ok)throw new Error('Request failed ('+r.status+')');return r.json()}
-function renderStatus(){const entries=Array.isArray(cfg.environments)?cfg.environments:[];const options=[...new Set(['idle',...Object.keys(cfg).filter(k=>k.startsWith('status_')).map(k=>k.slice(7))])];$('#lamps').innerHTML=entries.map(e=>{const active=String(st.environment||'')===String(e.environment);const state=active?String(st.data_refresh||'idle'):'idle';const spec=state==='idle'?(st.status_idle||cfg.status_idle||{color:'yellow',intensity:'low',frequency:'continuous'}):(cfg['status_'+state]||{color:'yellow',intensity:'low',frequency:'continuous'});const color=String(spec.color||'yellow');const intensity=String(spec.intensity||'low').toLowerCase();const frequency=String(spec.frequency||'continuous').toLowerCase();const cls=intensity==='blink'?'blink':(intensity==='low'?'low':(intensity==='medium'?'medium':'high'));const anim=cls==='blink'?'blink':(frequency==='pulse'?'pulse':'');const period=frequency==='fast'?'2s':frequency==='slow'?'4s':'1s';const range=(cfg.intensity_ranges||{})[intensity]||{min:100,max:200};const low=Math.max(.01,Math.min(1,Number(range.min)/254));const high=Math.max(.01,Math.min(1,Number(range.max)/254));const bri=intensity==='low'?low:intensity==='high'?high:(low+high)/2;return '<article class="card"><div class="led '+cls+' '+anim+'" style="--led:'+safe(color)+';--period:'+period+';--bri-low:'+low+';--bri-high:'+high+';background:'+safe(color)+';filter:brightness('+bri+')"></div><div class="lamp-info"><div class="env">'+safe(e.environment)+'</div><div class="meta">Lamp '+safe(e.lamp_id)+'</div><label class="status-pick">Status<select data-environment="'+safe(e.environment)+'">'+options.map(option=>'<option value="'+safe(option)+'" '+(option===state?'selected':'')+'>'+safe(option)+'</option>').join('')+'</select></label></div></article>'}).join('');document.querySelectorAll('.status-pick select').forEach(select=>select.onchange=async()=>{try{const result=await fetch('/api/status',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment:select.dataset.environment,data_refresh:select.value})});const data=await result.json();if(!result.ok)throw new Error(data.error||'Unable to update status');st.environment=select.dataset.environment;st.data_refresh=select.value;$('#status-error').textContent='';renderStatus()}catch(e){$('#status-error').textContent=e.message}})}
+function renderStatus(){const entries=Array.isArray(cfg.environments)?cfg.environments:[];const stateMap=Object.fromEntries((st.status_lights||[]).map(light=>[light.environment,light.status]));const options=[...new Set(['idle',...Object.keys(cfg).filter(k=>k.startsWith('status_')).map(k=>k.slice(7))])];$('#lamps').innerHTML=entries.map(e=>{const state=String(stateMap[e.environment]||'idle');const spec=state==='idle'?(cfg.status_idle||{color:'yellow',intensity:'low',frequency:'continuous'}):(cfg['status_'+state]||{color:'yellow',intensity:'low',frequency:'continuous'});const color=String(spec.color||'yellow');const intensity=String(spec.intensity||'low').toLowerCase();const frequency=String(spec.frequency||'continuous').toLowerCase();const cls=intensity==='blink'?'blink':(intensity==='low'?'low':(intensity==='medium'?'medium':'high'));const anim=cls==='blink'?'blink':(frequency==='pulse'?'pulse':'');const period=frequency==='fast'?'2s':frequency==='slow'?'4s':'1s';const range=(cfg.intensity_ranges||{})[intensity]||{min:100,max:200};const low=Math.max(.01,Math.min(1,Number(range.min)/254));const high=Math.max(.01,Math.min(1,Number(range.max)/254));const bri=intensity==='low'?low:intensity==='high'?high:(low+high)/2;return '<article class="card"><div class="led '+cls+' '+anim+'" style="--led:'+safe(color)+';--period:'+period+';--bri-low:'+low+';--bri-high:'+high+';background:'+safe(color)+';filter:brightness('+bri+')"></div><div class="lamp-info"><div class="env">'+safe(e.environment)+'</div><div class="meta">Lamp '+safe(e.lamp_id)+'</div><label class="status-pick">Status<select data-environment="'+safe(e.environment)+'">'+options.map(option=>'<option value="'+safe(option)+'" '+(option===state?'selected':'')+'>'+safe(option)+'</option>').join('')+'</select></label></div></article>'}).join('');document.querySelectorAll('.status-pick select').forEach(select=>select.onchange=async()=>{try{const result=await fetch('/api/status',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({environment:select.dataset.environment,data_refresh:select.value})});const data=await result.json();if(!result.ok)throw new Error(data.error||'Unable to update status');const light=(st.status_lights||[]).find(light=>light.environment===select.dataset.environment);if(light)light.status=select.value;$('#status-error').textContent='';renderStatus()}catch(e){$('#status-error').textContent=e.message}})}
 function field(label,value,key,kind){return '<label>'+label+'<input data-key="'+safe(key)+'" data-kind="'+kind+'" value="'+safe(value??'')+'"></label>'}
 function selectField(label,value,values,key){return '<label>'+label+'<select data-key="'+safe(key)+'">'+values.map(v=>'<option value="'+safe(v)+'" '+(v===value?'selected':'')+'>'+safe(v)+'</option>').join('')+'</select></label>'}
 function trashButton(attrs){return '<button type="button" class="remove trash" '+attrs+' aria-label="Delete value" title="Delete">&#128465;</button>'}
@@ -235,13 +281,12 @@ async function syncHueLamps(): Promise<void> {
     }
     if (!bridgeIp) throw new Error('Set HUE_BRIDGE_IP in .env or the environment.');
     if (!username || !baseUrl) throw new Error('Register the app with the Hue Bridge and set HUE_USERNAME in .env.');
-    const status = JSON.parse(readFileSync('status.json', 'utf8')) as Record<string, unknown>;
+    const status = readStatus(appConfig);
     const environments = appConfig.environments as Array<{ environment: string; lamp_id: number | string }>;
     const ranges = (appConfig.intensity_ranges || {}) as Record<string, { min: number; max: number }>;
     let firstError: string | null = null;
     for (const environment of environments) {
-      const active = String(status.environment || '') === String(environment.environment);
-      const statusName = active ? String(status.data_refresh || 'idle') : 'idle';
+      const statusName = String(statusMap(status)[String(environment.environment)] || 'idle');
       const statusConfig = (statusName === 'idle' ? status.status_idle : appConfig[`status_${statusName}`]) as Record<string, unknown> | undefined;
       const spec = statusConfig || (status.status_idle as Record<string, unknown> | undefined) || (appConfig.status_idle as Record<string, unknown> | undefined) || { color: 'yellow', intensity: 'low', frequency: 'continuous' };
       const intensity = String(spec.intensity || 'low').toLowerCase();
