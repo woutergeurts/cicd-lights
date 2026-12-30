@@ -1,0 +1,14 @@
+[Unit]
+Description=cicd-lights
+After=network.target
+
+[Service]
+Type=simple
+User=huepi
+WorkingDirectory=/home/huepi/workspace/cicd-lights
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
