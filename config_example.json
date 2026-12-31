@@ -38,6 +38,11 @@
       "slow"
     ]
   },
+  "frequency_periods": {
+    "continuous": 0,
+    "fast": 0.5,
+    "slow": 1.5
+  },
   "status_alert": {
     "color": "#ff0000",
     "intensity": "blink",
@@ -54,3 +59,4 @@
     "frequency": "continuous"
   }
 }
+

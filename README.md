@@ -44,7 +44,7 @@ The environment names must match `config.json`. Available statuses come from the
 
 ## Configure statuses and lamps
 
-The Config tab edits `config.json`. It controls the four environment names and lamp IDs, Hue connection, log level, intensity ranges, intensity and frequency choices, and each named status's color, intensity, and frequency. Lamp IDs are fixed to 1 through 4.
+The Config tab edits `config.json`. It controls the four environment names and lamp IDs, Hue connection, log level, intensity ranges, intensity and frequency choices, and each named status's color, intensity, and frequency. The Frequency section sets a 0–2 second change period for every frequency value; 0 means the intensity stays constant. Lamp IDs are fixed to 1 through 4.
 
 Hue communication is disabled when `connect_hue_lamps` is `false`. With it enabled, the app periodically applies each environment's selected status to its corresponding lamp. Other environments stay independent, so each lamp can display a different status.
 
